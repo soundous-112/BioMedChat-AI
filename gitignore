@@ -1,0 +1,11 @@
+# Python compiler files
+__pycache__/
+*.pyc
+
+# Local Database (recreated automatically by app.py)
+biomedeca.db
+
+# Virtual environments (if you use one)
+.venv/
+env/
+venv/
