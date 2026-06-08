@@ -2,54 +2,92 @@ import streamlit as st
 import sqlite3
 import hashlib
 import uuid
+import datetime
 
-# 1. Configuration de la page
-st.set_page_config(page_title="BioMedeca AI", page_icon="🧬", layout="wide")
+# =========================================================================
+# 1. CONFIGURATION DE LA PAGE ET ENTAILING GRAPHIC (UX/UI STANDARDS)
+# =========================================================================
+st.set_page_config(page_title="BioMedica Portal - Mission Critical", page_icon="🏥", layout="wide")
 
-# HACK CSS CIBLÉ : On cache UNIQUEMENT Deploy et les 3 points, la flèche latérale reste visible !
+# Surcharge CSS pour Navbar, Sidebar moderne et composants d'infrastructure
 st.markdown("""
     <style>
-    /* Masquer uniquement le bouton Deploy */
-    [data-testid="stAppDeployButton"] {
-        display: none !important;
+    [data-testid="stAppDeployButton"] { display: none !important; }
+    [data-testid="stMainMenu"] { display: none !important; }
+    .block-container { padding-top: 1rem !important; padding-bottom: 1rem !important; }
+    
+    /* Top Navbar design */
+    .navbar-container {
+        background-color: #0e1117;
+        padding: 15px;
+        border-radius: 10px;
+        border-bottom: 2px solid #2e86de;
+        margin-bottom: 25px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
     }
-    /* Masquer uniquement le menu des 3 points */
-    [data-testid="stMainMenu"] {
-        display: none !important;
-    }
-    /* Ajustement de la marge supérieure */
-    .block-container {
-        padding-top: 2rem !important;
-    }
+    .badge-l1 { background-color: #2ecc71; color: white; padding: 4px 8px; border-radius: 5px; font-weight: bold; }
+    .badge-l2 { background-color: #f39c12; color: white; padding: 4px 8px; border-radius: 5px; font-weight: bold; }
+    .badge-l3 { background-color: #e74c3c; color: white; padding: 4px 8px; border-radius: 5px; font-weight: bold; }
     </style>
     """, unsafe_allow_html=True)
 
-# 2. Initialisation de la Base de Données
-def init_db():
-    conn = sqlite3.connect("biomedeca.db")
+# =========================================================================
+# 2. INITIALISATION ET ÉVOLUTION DU SCHÉMA DE BASE DE DONNÉES RELATIONNELLE
+# =========================================================================
+def init_industrial_db():
+    conn = sqlite3.connect("biomedeca_enterprise.db")
     c = conn.cursor()
-    c.execute('''CREATE TABLE IF NOT EXISTS users 
-                 (username TEXT PRIMARY KEY, fullname TEXT, password TEXT)''')
     
-    # Compte ingénieur de test par défaut
-    c.execute("SELECT * FROM users WHERE username='amine_tech'")
-    if not c.fetchone():
-        hashed_password = hashlib.sha256("biomed2026".encode()).hexdigest()
-        c.execute("INSERT INTO users VALUES ('amine_tech', 'Ing. Amine Rachidi (Rabat/Casa)', ?)", (hashed_password,))
+    # Table 1 : Utilisateurs avec Rôles étendus
+    c.execute('''CREATE TABLE IF NOT EXISTS users 
+                 (username TEXT PRIMARY KEY, fullname TEXT, password TEXT, role TEXT)''')
+    
+    # Table 2 : Parc de Machines Médicales Critiques (Ex: Akdital)
+    c.execute('''CREATE TABLE IF NOT EXISTS equipment 
+                 (id TEXT PRIMARY KEY, name TEXT, hospital TEXT, sector TEXT, status TEXT, critical_level TEXT)''')
+    
+    # Table 3 : Tickets d'Incidents et Escalation Multiniveau
+    c.execute('''CREATE TABLE IF NOT EXISTS tickets 
+                 (id TEXT PRIMARY KEY, equipment_id TEXT, creator TEXT, description TEXT, 
+                  level TEXT, status TEXT, date_created TEXT, assignment TEXT)''')
+    
+    # Table 4 : Traçabilité et Registre d'Audits (Interventions Validées)
+    c.execute('''CREATE TABLE IF NOT EXISTS audits 
+                 (id TEXT PRIMARY KEY, ticket_id TEXT, operator TEXT, action_taken TEXT, 
+                  timestamp TEXT, validation_state TEXT)''')
+    
+    # Insertion de données de démonstration d'usine si la base est neuve
+    c.execute("SELECT COUNT(*) FROM users")
+    if c.fetchone()[0] == 0:
+        # Mots de passe hachés
+        h_pass = hashlib.sha256("admin2026".encode()).hexdigest()
+        c.execute("INSERT INTO users VALUES ('operateur_akdital', 'Opérateur Clinique Akdital', ?, 'Opérateur')", (h_pass,))
+        c.execute("INSERT INTO users VALUES ('ing_salim', 'Ing. Salim (BioMedica L2)', ?, 'Ingénieur')", (h_pass,))
+        c.execute("INSERT INTO users VALUES ('fournisseur_siemens', 'Support Expert Siemens (L3)', ?, 'Fournisseur')", (h_pass,))
+        
+        # Équipements critiques
+        c.execute("INSERT INTO equipment VALUES ('IRM-01', 'IRM MAGNETOM Vida 3T', 'Clinique Akdital Meknès', 'Radiologie', 'Opérationnel', 'Critique')", )
+        c.execute("INSERT INTO equipment VALUES ('SCAN-02', 'Scanner Somatom Go.Top', 'Clinique Akdital Casa', 'Imagerie Lourde', 'Panne Partielle', 'Élevé')", )
+        c.execute("INSERT INTO equipment VALUES ('LINAC-03', 'Accélérateur Linéaire Halcyon', 'Centre Oncologie Meknès', 'Radiothérapie', 'Bloqué', 'Absolute')", )
+        
     conn.commit()
     conn.close()
 
-init_db()
+init_industrial_db()
 
-# 3. Initialisation du Session State pour l'Architecture Multi-Chat
+# =========================================================================
+# 3. GESTION DU STATE APPLICATIF (SESSION STATE MANAGEMENT)
+# =========================================================================
 if "logged_in" not in st.session_state:
     st.session_state.logged_in = False
 if "user_info" not in st.session_state:
-    st.session_state.user_info = {"username": "", "fullname": ""}
+    st.session_state.user_info = {"username": "", "fullname": "", "role": "Visiteur"}
 if "show_auth" not in st.session_state:
     st.session_state.show_auth = False
-
-# Structure type ChatGPT/Gemini
+if "navigation" not in st.session_state:
+    st.session_state.navigation = "🤖 Assistant Virtuel (L1)"
 if "chats" not in st.session_state:
     st.session_state.chats = {}
 if "current_chat_id" not in st.session_state:
@@ -60,177 +98,283 @@ def hash_password(password):
 
 def start_new_chat():
     new_id = str(uuid.uuid4())
-    st.session_state.chats[new_id] = {
-        "title": "Nouvelle Discussion",
-        "messages": []
-    }
+    st.session_state.chats[new_id] = {"title": "Nouveau Diagnostic", "messages": []}
     st.session_state.current_chat_id = new_id
 
-# S'assurer d'avoir toujours une discussion active
 if not st.session_state.chats:
     start_new_chat()
-if st.session_state.current_chat_id not in st.session_state.chats:
-    st.session_state.current_chat_id = list(st.session_state.chats.keys())[0]
-
 
 # =========================================================================
-# INTERFACE B : ÉCRAN DÉDIÉ À L'AUTHENTIFICATION (LOGIN / SIGN UP)
+# 4. COMPOSANT RENDER : TOP NAVBAR (CONFORME AUX STANDARDS INTERNATIONAUX)
+# =========================================================================
+st.markdown(f"""
+    <div class="navbar-container">
+        <div style="display: flex; align-items: center; gap: 15px;">
+            <span style="font-size: 24px;">🏥</span>
+            <span style="font-size: 20px; font-weight: bold; color: white;">BioMedica Maroc Enterprise Platfrom</span>
+        </div>
+        <div style="display: flex; gap: 20px; align-items: center;">
+            <span style="color: #b2bec3;">Rôle Actuel : </span>
+            <span class="{"badge-l1" if st.session_state.user_info['role']=='Visiteur' else "badge-l2" if st.session_state.user_info['role']=='Opérateur' else "badge-l3"}">
+                {st.session_state.user_info['role'].upper()}
+            </span>
+            <span style="color: white; font-weight: bold;">{st.session_state.user_info['fullname'] if st.session_state.logged_in else "Session Publique"}</span>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+# =========================================================================
+# 5. COMPOSANT RENDER : BARRE LATÉRALE DE ROUTAGE ET NAVIGATION (SIDEBAR)
+# =========================================================================
+with st.sidebar:
+    st.image("https://cdn-icons-png.flaticon.com/512/6831/6831002.png", width=80)
+    st.markdown("### Écrans de Contrôle")
+    
+    # Système de routage par boutons radios encapsulés
+    menu_options = ["🤖 Assistant Virtuel (L1)", "📋 Centre d'Incidents (L2)", "🏢 Escalation Constructeurs (L3)", "📊 État du Parc Radiologie"]
+    st.session_state.navigation = st.radio("Navigation principale", menu_options, label_visibility="collapsed")
+    
+    st.markdown("---")
+    if st.session_state.logged_in:
+        if st.button("🚪 Quitter le Portail", use_container_width=True):
+            st.session_state.logged_in = False
+            st.session_state.user_info = {"username": "", "fullname": "", "role": "Visiteur"}
+            st.rerun()
+    else:
+        if st.button("🔑 Connexion Authentifiée", use_container_width=True, type="primary"):
+            st.session_state.show_auth = True
+            st.rerun()
+
+# =========================================================================
+# INTERFACE EXCLUSIVE : FORMULAIRE ET SÉCURISATION D'ACCÈS
 # =========================================================================
 if st.session_state.show_auth and not st.session_state.logged_in:
-    st.markdown("<br><br>", unsafe_allow_html=True)
-    col_space1, col_form, col_space2 = st.columns([1, 2, 1])
-    
-    with col_form:
-        st.markdown("<h2 style='text-align: center;'>🔒 Portail d'Accès BioMedeca</h2>", unsafe_allow_html=True)
-        st.markdown("<p style='text-align: center; color: #b2bec3;'>Veuillez vous connecter ou créer un compte pour accéder à l'espace de maintenance</p>", unsafe_allow_html=True)
+    col_l, col_c, col_r = st.columns([1, 2, 1])
+    with col_c:
+        st.subheader("🔐 Authentification Système Centralisé")
+        u_input = st.text_input("Identifiant Réseau")
+        p_input = st.text_input("Clé d'accès", type="password")
+        role_select = st.selectbox("Périmètre d'accréditation", ["Opérateur", "Ingénieur", "Fournisseur"])
         
-        tab1, tab2 = st.tabs(["🔑 Se Connecter", "📝 Créer un Compte (Sign Up)"])
-        
-        with tab1:
-            u_login = st.text_input("Identifiant unique", key="login_u")
-            p_login = st.text_input("Mot de passe", type="password", key="login_p")
-            if st.button("Se connecter", use_container_width=True):
-                conn = sqlite3.connect("biomedeca.db")
-                c = conn.cursor()
-                c.execute("SELECT fullname, password FROM users WHERE username=?", (u_login,))
-                user = c.fetchone()
-                conn.close()
-                
-                if user and user[1] == hash_password(p_login):
-                    st.session_state.logged_in = True
-                    st.session_state.user_info = {"username": u_login, "fullname": user[0]}
-                    st.session_state.show_auth = False
-                    st.session_state.chats = {}
-                    start_new_chat()
-                    st.rerun()
-                else:
-                    st.error("Identifiant ou mot de passe incorrect.")
-                    
-        with tab2:
-            r_user = st.text_input("Créer un Identifiant", key="reg_u")
-            r_name = st.text_input("Nom complet (ex: Ing. Soundous)", key="reg_n")
-            r_pass = st.text_input("Créer un Mot de passe", type="password", key="reg_p")
+        if st.button("Valider la connexion", use_container_width=True, type="primary"):
+            conn = sqlite3.connect("biomedeca_enterprise.db")
+            c = conn.cursor()
+            c.execute("SELECT fullname, password, role FROM users WHERE username=? AND role=?", (u_input, role_select))
+            user = c.fetchone()
+            conn.close()
             
-            if st.button("Créer mon compte & Ouvrir ma session", use_container_width=True):
-                if r_user and r_name and r_pass:
-                    try:
-                        conn = sqlite3.connect("biomedeca.db")
-                        c = conn.cursor()
-                        c.execute("INSERT INTO users VALUES (?, ?, ?)", (r_user, r_name, hash_password(r_pass)))
-                        conn.commit()
-                        conn.close()
-                        
-                        st.session_state.logged_in = True
-                        st.session_state.user_info = {"username": r_user, "fullname": r_name}
-                        st.session_state.show_auth = False
-                        st.session_state.chats = {}
-                        start_new_chat()
-                        st.rerun()
-                        
-                    except sqlite3.IntegrityError:
-                        st.error("Cet identifiant est déjà utilisé.")
-                else:
-                    st.warning("Veuillez remplir tous les champs.")
-                    
-        if st.button("⬅️ Annuler et retourner au menu public", use_container_width=True):
+            if user and user[1] == hash_password(p_input):
+                st.session_state.logged_in = True
+                st.session_state.user_info = {"username": u_input, "fullname": user[0], "role": user[2]}
+                st.session_state.show_auth = False
+                st.rerun()
+            else:
+                st.error("Accréditation refusée ou mot de passe non valide.")
+        if st.button("Retour", use_container_width=True):
             st.session_state.show_auth = False
             st.rerun()
 
-
 # =========================================================================
-# INTERFACE A & C : L'ESPACE DE CHAT
+# MODULES APPLICATIFS SELON LE ROUTAGE DE LA NAVIGATION
 # =========================================================================
 else:
-    # --- TOP BAR ---
-    col_title, col_action_top = st.columns([3.5, 1.5])
-    
-    with col_title:
-        st.markdown("# 🧬 Assistant Virtuel <span style='color:#2e86de;'>BioMedChat</span>", unsafe_allow_html=True)
-
-    with col_action_top:
-        if st.session_state.logged_in:
-            if st.button("🚪 Déconnexion", use_container_width=True, type="secondary"):
-                st.session_state.logged_in = False
-                st.session_state.user_info = {"username": "", "fullname": ""}
-                st.session_state.chats = {}
-                start_new_chat()
-                st.rerun()
-        else:
-            if st.button("🔑 Connexion / Inscription", use_container_width=True, type="primary"):
-                st.session_state.show_auth = True
-                st.rerun()
-
-    st.markdown("---")
-
-    # --- BARRE LATÉRALE ---
-    with st.sidebar:
-        st.subheader("BioMedeca AI")
-        st.caption("Réseau de Maintenance National")
-        st.markdown("---")
+    # ---------------------------------------------------------------------
+    # MODULE L1 : SUPPORT AUTOMATISÉ (CHATBOT METIER)
+    # ---------------------------------------------------------------------
+    if st.session_state.navigation == "🤖 Assistant Virtuel (L1)":
+        st.subheader("🤖 Niveau 1 : Analyse Sémantique et Triage Automatisé")
+        st.caption("Prise en charge instantanée 24h/24 des alertes consoles de radiologie")
         
-        if st.button("➕ Nouvelle Discussion", use_container_width=True):
-            start_new_chat()
+        # Récupération de la discussion active
+        active_chat = st.session_state.chats[st.session_state.current_chat_id]
+        
+        # Zone d'affichage des messages
+        for msg in active_chat["messages"]:
+            with st.chat_message(msg["role"]):
+                st.markdown(msg["content"])
+                
+        # Saisie opérateur
+        if prompt := st.chat_input("Ex: Alerte code E101 sur IRM Clinique Akdital"):
+            active_chat["messages"].append({"role": "user", "content": prompt})
+            
+            # Algorithme local de traitement des anomalies critiques
+            cleaned = prompt.lower()
+            if "e101" in cleaned:
+                reply = """### 💧 Défaillance du Circuit Cryogénique / Thermique (E101)
+                **Analyse L1 :** Augmentation anormale de la pression de l'hélium gazeux.
+                **Protocole Immédiat :** 1. Relever le niveau du manomètre du compresseur froid.
+                2. Vérifier si le disjoncteur du groupe froid extérieur (Chiller) a sauté."""
+            elif "f20" in cleaned or "e400" in cleaned:
+                reply = """### 📡 Erreur de Liaison Réseau DICOM / PACS (F20 / E400)
+                **Analyse L1 :** Rupture du canal de communication vers le serveur de stockage.
+                **Protocole Immédiat :** Executez un 'ping' depuis la console vers l'IP PACS. Verifiez le commutateur de salle."""
+            else:
+                reply = """**Analyse L1 :** Requête enregistrée. Les filtres sémantiques standards n'ont pas isolé de solution immédiate en base de connaissances de niveau 1."""
+                
+            active_chat["messages"].append({"role": "assistant", "content": reply})
             st.rerun()
             
+        # BLOC DE SÉCURITÉ : Déclenchement manuel de l'escalation vers Niveau 2 en cas de blocage
         st.markdown("---")
+        st.markdown("#### ⚠️ Le problème persiste malgré les directives L1 ?")
+        col_esc1, col_esc2 = st.columns([2, 1])
+        with col_esc1:
+            eq_id_target = st.selectbox("Sélectionner l'équipement en anomalie", ["IRM-01", "SCAN-02", "LINAC-03"])
+            desc_incident = st.text_area("Description du blocage technique rencontré sur site :")
+        with col_esc2:
+            st.markdown("<br><br>", unsafe_allow_html=True)
+            if st.button("🚨 Déclencher Escalation L2 (Ingénieur)", type="primary", use_container_width=True):
+                if desc_incident:
+                    t_id = f"TK-{str(uuid.uuid4())[:8].upper()}"
+                    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+                    
+                    conn = sqlite3.connect("biomedeca_enterprise.db")
+                    c = conn.cursor()
+                    c.execute("INSERT INTO tickets VALUES (?, ?, ?, ?, 'Niveau 2', 'Ouvert', ?, 'Équipe Ingénieurs BioMedica')",
+                              (t_id, eq_id_target, st.session_state.user_info['fullname'], desc_incident, now))
+                    conn.commit()
+                    conn.close()
+                    st.success(f"Incident tracé sous la référence {t_id}. Notification de niveau 2 transmise aux ingénieurs responsables.")
+                else:
+                    st.warning("Veuillez renseigner les détails du blocage technique avant l'escalation.")
+
+    # ---------------------------------------------------------------------
+    # MODULE L2 : CENTRE D'INCIDENTS (ESPACE INGENIEURS RESPONSABLES)
+    # ---------------------------------------------------------------------
+    elif st.session_state.navigation == "📋 Centre d'Incidents (L2)":
+        st.subheader("📋 Niveau 2 : Interface de Supervision et Résolution Ingénieurs")
         
-        if st.session_state.logged_in:
-            st.info(f"👨‍💻 {st.session_state.user_info['fullname']}")
+        if st.session_state.user_info['role'] not in ["Ingénieur", "Fournisseur"]:
+            st.warning("🔒 Accès restreint. Seuls les ingénieurs responsables de BioMedica Maroc disposent des habilitations nécessaires pour gérer ce volet.")
+        else:
+            conn = sqlite3.connect("biomedeca_enterprise.db")
+            c = conn.cursor()
+            c.execute("""SELECT tickets.id, equipment.name, equipment.hospital, tickets.creator, tickets.description, tickets.status, tickets.level 
+                         FROM tickets JOIN equipment ON tickets.equipment_id = equipment.id WHERE tickets.level = 'Niveau 2'""")
+            opened_tickets = c.fetchall()
+            conn.close()
             
-            st.markdown("### 📜 DISCUSSIONS RÉCENTES")
-            for chat_id, chat_data in st.session_state.chats.items():
-                is_current = (chat_id == st.session_state.current_chat_id)
-                btn_label = f"💬 {chat_data['title']}"
+            if not opened_tickets:
+                st.info("Excellent. Aucun incident critique n'est en attente de traitement au Niveau 2.")
+            else:
+                for tk in opened_tickets:
+                    with st.expander(f"🔴 ID: {tk[0]} | {tk[1]} - {tk[2]} (Statut : {tk[5]})"):
+                        st.markdown(f"**Déclaré par :** {tk[3]}")
+                        st.markdown(f"**Description du blocage :** {tk[4]}")
+                        
+                        st.markdown("---")
+                        st.markdown("#### Formulaire d'Action de Maintenance et Traçabilité")
+                        act_taken = st.text_input("Rapport d'intervention (Actions réalisées sur l'équipement) :", key=f"act_{tk[0]}")
+                        
+                        col_bt1, col_bt2 = st.columns(2)
+                        with col_bt1:
+                            if st.button("✅ Valider et Clôturer l'Incident", key=f"close_{tk[0]}", use_container_width=True):
+                                if act_taken:
+                                    now_ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+                                    conn = sqlite3.connect("biomedeca_enterprise.db")
+                                    c = conn.cursor()
+                                    # Mise à jour du ticket
+                                    c.execute("UPDATE tickets SET status = 'Résolu' WHERE id = ?", (tk[0],))
+                                    # Écriture dans le registre d'audit pour traçabilité complète
+                                    c.execute("INSERT INTO audits VALUES (?, ?, ?, ?, ?, 'Validé par Ingénieur')",
+                                              (f"AUD-{str(uuid.uuid4())[:5].upper()}", tk[0], st.session_state.user_info['fullname'], act_taken, now_ts))
+                                    conn.commit()
+                                    conn.close()
+                                    st.success("Intervention consignée avec succès. Registre d'audit mis à jour.")
+                                    st.rerun()
+                                else:
+                                    st.warning("Un rapport écrit est requis pour valider une intervention.")
+                        with col_bt2:
+                            if st.button("⚠️ Échec Résolution : Escalader au Niveau 3 (Constructeur)", key=f"esc3_{tk[0]}", use_container_width=True):
+                                conn = sqlite3.connect("biomedeca_enterprise.db")
+                                c = conn.cursor()
+                                c.execute("UPDATE tickets SET level = 'Niveau 3', assignment = 'Support Expert Constructeur' WHERE id = ?", (tk[0],))
+                                conn.commit()
+                                conn.close()
+                                st.error("Incident escaladé au Niveau 3. Transfert du dossier aux équipes de support du constructeur.")
+                                st.rerun()
+
+    # ---------------------------------------------------------------------
+    # MODULE L3 : ESCALATION CONSTRUCTEURS ET EXPERTS TECHNIQUES
+    # ---------------------------------------------------------------------
+    elif st.session_state.navigation == "🏢 Escalation Constructeurs (L3)":
+        st.subheader("🏢 Niveau 3 : Canal de Liaison Direct - Experts & Fournisseurs Usine")
+        
+        if st.session_state.user_info['role'] != "Fournisseur":
+            st.warning("🔒 Accès hautement sécurisé. Cet espace est réservé exclusivement aux experts techniques des constructeurs (Siemens, GE, Philips) pour traiter les blocages d'infrastructure système critiques.")
+        else:
+            conn = sqlite3.connect("biomedeca_enterprise.db")
+            c = conn.cursor()
+            c.execute("""SELECT tickets.id, equipment.name, equipment.hospital, tickets.description, tickets.status 
+                         FROM tickets JOIN equipment ON tickets.equipment_id = equipment.id WHERE tickets.level = 'Niveau 3'""")
+            l3_tickets = c.fetchall()
+            conn.close()
+            
+            if not l3_tickets:
+                st.info("Aucun blocage usine en attente au Niveau 3.")
+            else:
+                for tk3 in l3_tickets:
+                    st.error(f"🚨 BLOCAGE CRITIQUE CONSTRUCTEUR EN COURS SUR : {tk3[1]} ({tk3[2]})")
+                    st.markdown(f"**Dossier d'Incident :** {tk3[3]}")
+                    
+                    expert_note = st.text_area("Directive d'ingénierie avancée / Remplacement de pièce détachée usine :", key=f"exp_{tk3[0]}")
+                    if st.button("Déployer la solution usine et forcer la réhabilitation", key=f"force_{tk3[0]}"):
+                        if expert_note:
+                            now_ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+                            conn = sqlite3.connect("biomedeca_enterprise.db")
+                            c = conn.cursor()
+                            c.execute("UPDATE tickets SET status = 'Résolu par Constructeur', level = 'Clos' WHERE id = ?", (tk3[0],))
+                            c.execute("INSERT INTO audits VALUES (?, ?, ?, ?, ?, 'Clôture Forcée Usine - Remplacement effectué')",
+                                      (f"AUD-{str(uuid.uuid4())[:5].upper()}", tk3[0], st.session_state.user_info['fullname'], expert_note, now_ts))
+                            conn.commit()
+                            conn.close()
+                            st.success("Système réhabilité. Clôture de l'incident validée à l'échelle internationale.")
+                            st.rerun()
+
+    # ---------------------------------------------------------------------
+    # MODULE COMPLÉMENTAIRE : ÉTAT DU PARC ET TRAÇABILITÉ COMPLÈTE
+    # ---------------------------------------------------------------------
+    elif st.session_state.navigation == "📊 État du Parc Radiologie":
+        st.subheader("📊 Supervision Générale du Parc et Traçabilité Réglementaire")
+        
+        tab_parc, tab_audit = st.tabs(["🏥 Inventaire des Équipements Critiques", "📜 Registre d'Audit Immuable (Trace des Actions)"])
+        
+        with tab_parc:
+            conn = sqlite3.connect("biomedeca_enterprise.db")
+            c = conn.cursor()
+            c.execute("SELECT * FROM equipment")
+            equipments = c.fetchall()
+            conn.close()
+            
+            for eq in equipments:
+                col_e1, col_e2, col_e3 = st.columns(3)
+                with col_e1:
+                    st.markdown(f"**Appareil :** {eq[1]}")
+                with col_e2:
+                    st.markdown(f"**Établissement :** {eq[2]}")
+                with col_e3:
+                    # Couleur du statut
+                    if eq[4] == "Opérationnel":
+                        st.success(f"🟢 {eq[4]} (Criticité : {eq[5]})")
+                    else:
+                        st.warning(f"🟡 {eq[4]} (Criticité : {eq[5]})")
+                st.markdown("---")
                 
-                if st.button(btn_label, key=f"sidebar_chat_{chat_id}", use_container_width=True, type="primary" if is_current else "secondary"):
-                    st.session_state.current_chat_id = chat_id
-                    st.rerun()
-        else:
-            st.warning("👤 Mode Visiteur Actif")
+        with tab_audit:
+            st.caption("Registre officiel d'audit des actions de maintenance pour conformité hospitalière (Traçabilité complète)")
+            conn = sqlite3.connect("biomedeca_enterprise.db")
+            c = conn.cursor()
+            c.execute("SELECT * FROM audits")
+            audits_data = c.fetchall()
+            conn.close()
             
-        st.markdown("---")
-        st.markdown("### 📊 Spécifications Système")
-        if st.session_state.logged_in:
-            st.markdown("* **Base de Données :** SQLite3 Relational")
-            st.markdown("* **Sécurité :** Hachage SHA-256")
-            st.success("🟢 Connecté au Réseau SAV")
-        else:
-            st.markdown("* **Modèle Core :** Gemini-1.5-Flash Pro")
-            st.success("🟢 Serveur Opérationnel")
-
-    # --- ZONE DE RENDU DE LA DISCUSSION ACTIVE ---
-    active_chat = st.session_state.chats[st.session_state.current_chat_id]
-    messages_to_show = active_chat["messages"]
-
-    if not messages_to_show:
-        current_user = st.session_state.user_info["fullname"] if st.session_state.logged_in else "Visiteur"
-        st.markdown(f"<h2 style='text-align: center; margin-top: 10%; color: #b2bec3;'>À vous la parole, {current_user}</h2>", unsafe_allow_html=True)
-
-    for msg in messages_to_show:
-        if msg["role"] == "user":
-            user_title = f"👨‍💻 {st.session_state.user_info['fullname']}" if st.session_state.logged_in else "👤 Visiteur"
-            with st.chat_message("user"):
-                st.markdown(f"**{user_title} :** {msg['content']}")
-        else:
-            with st.chat_message("assistant"):
-                st.markdown("**🤖 Système Expert BioMedChat :**")
-                st.markdown(msg["content"])
-
-    # --- ZONE DE SAISIE ---
-    input_placeholder = "Saisissez un code erreur (ex: E101, F20, E400)..."
-    if prompt := st.chat_input(input_placeholder):
-        messages_to_show.append({"role": "user", "content": prompt})
-        
-        if active_chat["title"] == "Nouvelle Discussion":
-            active_chat["title"] = prompt[:22] + "..." if len(prompt) > 22 else prompt
-            
-        cleaned_prompt = prompt.strip().lower()
-        if "e101" in cleaned_prompt:
-            reply = "### 💧 RAPPORT : Défaut du Système de Refroidissement (Code E101)\n\n#### ⚙️ Actions :\n1. Vérifier le manomètre.\n2. Nettoyer les filtres de condensation."
-        elif "f20" in cleaned_prompt or "e400" in cleaned_prompt:
-            reply = f"### 🔍 ANALYSE DE LA PANNE : \"{prompt.upper()}\"\n\n#### 📝 Recommandations :\n1. Effectuer un **Cold Reset**.\n2. Vérifier les câbles RJ45."
-        else:
-            reply = f"### 🤖 Analyse Automatique : \"{prompt}\"\n\n1. Redémarrer le module médical.\n2. Contrôler les fusibles."
-
-        messages_to_show.append({"role": "assistant", "content": reply})
-        st.rerun()
+            if not audits_data:
+                st.info("Aucune intervention n'a encore fait l'objet d'une validation signée numériquement.")
+            else:
+                for aud in audits_data:
+                    st.text_area(
+                        label=f"🕒 Horodatage : {aud[4]} | Opérateur : {aud[2]} | État : {aud[5]}",
+                        value=f"ID Traçabilité : {aud[0]}\nRéférence Incident : {aud[1]}\nAction Réalisée : {aud[3]}",
+                        height=100,
+                        disabled=True
+                    )
